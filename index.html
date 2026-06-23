@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>各指数涨跌分析</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f5f5; }
+        .header { background: linear-gradient(135deg, #1e3c72, #2a5298); color: #fff; padding: 16px; text-align: center; }
+        .header h1 { font-size: 18px; font-weight: 600; }
+        .header .sub { font-size: 12px; opacity: 0.8; margin-top: 4px; }
+        .refresh-bar { display: flex; align-items: center; padding: 10px 12px; background: #fff; border-bottom: 1px solid #eee; }
+        .refresh-bar .status { flex: 1; font-size: 13px; color: #666; }
+        .refresh-bar button { padding: 6px 14px; background: #2a5298; color: #fff; border: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
+        .refresh-bar button:active { opacity: 0.8; }
+        .table-wrapper { overflow-x: auto; padding: 10px; }
+        table { width: 100%; min-width: 700px; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        th { background: #f8f9fa; font-size: 12px; font-weight: 600; color: #555; padding: 10px 6px; text-align: center; white-space: nowrap; }
+        td { font-size: 12px; padding: 9px 6px; text-align: center; border-bottom: 1px solid #f0f0f0; }
+        tr:nth-child(odd) td { background: #fafafa; }
+        tr:hover td { background: #f0f5ff; }
+        .name { font-weight: 500; color: #333; }
+        .red { color: #d9534f; }
+        .green { color: #5cb85c; }
+        .orange { color: #f0ad4e; }
+        .footer { text-align: center; padding: 15px; font-size: 11px; color: #999; }
+        .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #fff; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>各指数近30日涨跌分析</h1>
+        <div class="sub">数据来源：东方财富 | 更新时间：--</div>
+    </div>
+    <div class="refresh-bar">
+        <span class="status" id="status">准备就绪</span>
+        <button id="refreshBtn" onclick="refreshData()">刷新</button>
+    </div>
+    <div class="table-wrapper">
+        <table id="dataTable">
+            <thead>
+                <tr>
+                    <th>指数名称</th>
+                    <th>当前点位</th>
+                    <th>30日最高</th>
+                    <th>最高日期</th>
+                    <th>30日最低</th>
+                    <th>最低日期</th>
+                    <th>最低相对最高跌幅(%)</th>
+                    <th>当前相对最低涨幅(%)</th>
+                    <th>趋势顶底中期线</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody">
+                <tr><td colspan="9" style="padding:20px;color:#999;">点击"刷新"按钮获取数据</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="footer">建议在手机横屏模式下查看 | 数据仅供参考</div>
+
+    <script>
+        const INDICES = [
+            { name: '上证指数', code: '000001', market: '1' },
+            { name: '深证成指', code: '399001', market: '0' },
+            { name: '创业板指', code: '399006', market: '0' },
+            { name: '沪深300', code: '000300', market: '1' },
+            { name: '中证1000', code: '000852', market: '1' },
+            { name: '中证500', code: '000905', market: '1' },
+            { name: '上证50', code: '000016', market: '1' },
+            { name: '科创50', code: '000688', market: '1' },
+        ];
+
+        function calcEma(values, period) {
+            if (values.length < period) return null;
+            const k = 2.0 / (period + 1);
+            let ema = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+            for (let i = period; i < values.length; i++) {
+                ema = values[i] * k + ema * (1 - k);
+            }
+            return ema;
+        }
+
+        function calcMediumLine(rows) {
+            if (rows.length < 34) return null;
+            const cp = rows.map(r => r.close);
+            const hp = rows.map(r => r.high);
+            const lp = rows.map(r => r.low);
+            const series = [];
+            for (let i = 0; i < rows.length; i++) {
+                const start = Math.max(0, i - 33);
+                const h34 = Math.max(...hp.slice(start, i + 1));
+                const l34 = Math.min(...lp.slice(start, i + 1));
+                const c = cp[i];
+                series.push(h34 === l34 ? 0 : -100 * (h34 - c) / (h34 - l34));
+            }
+            const ema = calcEma(series, 4);
+            return ema !== null ? Math.round((ema + 100) * 100) / 100 : null;
+        }
+
+        function analyze(rows) {
+            if (rows.length < 30) return null;
+            const last30 = rows.slice(-30);
+            const highMax = Math.max(...last30.map(r => r.high));
+            const lowMin = Math.min(...last30.map(r => r.low));
+            const current = rows[rows.length - 1].close;
+            const highDate = last30.reduce((prev, curr) => curr.high > prev.high ? curr : prev).date;
+            const lowDate = last30.reduce((prev, curr) => curr.low < prev.low ? curr : prev).date;
+            const dropFromHigh = ((lowMin - highMax) / highMax * 100);
+            const riseFromLow = ((current - lowMin) / lowMin * 100);
+            const mediumLine = calcMediumLine(rows);
+            return {
+                current, highMax, highDate, lowMin, lowDate,
+                dropFromHigh, riseFromLow, mediumLine
+            };
+        }
+
+        function fetchData(index, callback, retries = 3) {
+            const beg = new Date();
+            beg.setDate(beg.getDate() - 120);
+            const params = {
+                secid: index.market + '.' + index.code,
+                beg: beg.toISOString().slice(0, 10).replace(/-/g, ''),
+                end: new Date().toISOString().slice(0, 10).replace(/-/g, ''),
+            };
+            const url = '/api/kline?' + 
+                Object.keys(params).map(k => k + '=' + params[k]).join('&');
+            
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', url, true);
+            xhr.timeout = 15000;
+            
+            xhr.onload = function() {
+                if (xhr.status === 200) {
+                    try {
+                        const data = JSON.parse(xhr.responseText);
+                        if (data.data && data.data.klines) {
+                            const rows = data.data.klines.map(line => {
+                                const p = line.split(',');
+                                return {
+                                    date: p[0],
+                                    close: parseFloat(p[2]),
+                                    high: parseFloat(p[3]),
+                                    low: parseFloat(p[4])
+                                };
+                            });
+                            const result = analyze(rows);
+                            callback(null, index.name, result);
+                        } else {
+                            callback(new Error('无数据'), index.name, null);
+                        }
+                    } catch (e) {
+                        callback(new Error('解析失败'), index.name, null);
+                    }
+                } else {
+                    if (retries > 0) {
+                        setTimeout(() => fetchData(index, callback, retries - 1), 800);
+                    } else {
+                        callback(new Error('HTTP ' + xhr.status), index.name, null);
+                    }
+                }
+            };
+            
+            xhr.onerror = xhr.ontimeout = function() {
+                if (retries > 0) {
+                    setTimeout(() => fetchData(index, callback, retries - 1), 1000);
+                } else {
+                    callback(new Error('网络错误'), index.name, null);
+                }
+            };
+            
+            xhr.send();
+        }
+
+        function refreshData() {
+            const btn = document.getElementById('refreshBtn');
+            const status = document.getElementById('status');
+            const body = document.getElementById('tableBody');
+            const sub = document.querySelector('.header .sub');
+            
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span>刷新中';
+            status.textContent = '正在获取数据...';
+            body.innerHTML = '<tr><td colspan="9" style="padding:20px;color:#999;">加载中...</td></tr>';
+            
+            let completed = 0;
+            const results = [];
+            const errors = [];
+
+            INDICES.forEach((index, idx) => {
+                setTimeout(() => {
+                    fetchData(index, (err, name, info) => {
+                        completed++;
+                        if (err) {
+                            errors.push(name + ': ' + err.message);
+                        } else {
+                            results.push({ name, info });
+                        }
+                        
+                        status.textContent = `已完成 ${completed}/${INDICES.length}`;
+                        
+                        if (completed === INDICES.length) {
+                            renderTable(results, errors);
+                            btn.disabled = false;
+                            btn.innerHTML = '刷新';
+                            sub.textContent = '数据来源：东方财富 | 更新时间：' + new Date().toLocaleString();
+                        }
+                    });
+                }, idx * 500);
+            });
+        }
+
+        function renderTable(results, errors) {
+            const body = document.getElementById('tableBody');
+            if (results.length === 0) {
+                body.innerHTML = '<tr><td colspan="9" style="padding:20px;color:#d9534f;">全部获取失败：' + errors.join('；') + '</td></tr>';
+                return;
+            }
+            
+            let html = '';
+            results.forEach((item, idx) => {
+                const info = item.info;
+                const dropClass = info.dropFromHigh < 0 ? 'red' : 'green';
+                const riseClass = info.riseFromLow >= 0 ? 'green' : 'red';
+                const mlVal = info.mediumLine !== null ? info.mediumLine.toFixed(2) : 'N/A';
+                const mlClass = info.mediumLine !== null ? (info.mediumLine > 70 ? 'green' : info.mediumLine < 30 ? 'red' : 'orange') : '';
+                
+                html += `<tr>
+                    <td class="name">${item.name}</td>
+                    <td>${info.current.toFixed(2)}</td>
+                    <td>${info.highMax.toFixed(2)}</td>
+                    <td>${info.highDate}</td>
+                    <td>${info.lowMin.toFixed(2)}</td>
+                    <td>${info.lowDate}</td>
+                    <td class="${dropClass}">${info.dropFromHigh.toFixed(2)}</td>
+                    <td class="${riseClass}">${info.riseFromLow.toFixed(2)}</td>
+                    <td class="${mlClass}">${mlVal}</td>
+                </tr>`;
+            });
+            
+            if (errors.length > 0) {
+                html += `<tr><td colspan="9" style="padding:8px;color:#f0ad4e;font-size:11px;">部分失败：${errors.join('；')}</td></tr>`;
+            }
+            
+            body.innerHTML = html;
+        }
+
+        document.addEventListener('DOMContentLoaded', function() {
+            refreshData();
+        });
+    </script>
+</body>
+</html>
